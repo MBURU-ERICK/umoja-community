@@ -1,9 +1,9 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { Types } from 'mongoose';
+import { Types, Schema as MongooseSchema } from 'mongoose';
 @Schema({ versionKey: false })
 export class Membership {
-  @Prop({ type: Types.ObjectId, ref: 'User', required: true }) userId!: Types.ObjectId;
-  @Prop({ type: Types.ObjectId, ref: 'Community', required: true }) communityId!: Types.ObjectId;
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User', required: true }) userId!: Types.ObjectId;
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Community', required: true }) communityId!: Types.ObjectId;
   @Prop({ type: String, enum: ['admin','member'], required: true }) role!: 'admin' | 'member';
   @Prop({ type: Date, default: Date.now }) joinedAt!: Date;
 }

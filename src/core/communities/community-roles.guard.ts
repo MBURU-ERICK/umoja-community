@@ -1,7 +1,7 @@
 import { Injectable, CanActivate, ExecutionContext, ForbiddenException, UnauthorizedException, NotFoundException, BadRequestException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { Membership } from '../memberships/membership.schema';
 import { Community } from './community.schema';
 @Injectable()
@@ -14,7 +14,21 @@ export class CommunityRolesGuard implements CanActivate {
     if (!req.user) throw new UnauthorizedException();
     if (!/^[a-f0-9]{24}$/i.test(req.params.id)) throw new BadRequestException('Invalid ObjectId');
     if (!await this.communities.exists({ _id: req.params.id })) throw new NotFoundException('Community not found');
-    if (!await this.memberships.exists({ communityId: req.params.id, userId: req.user.sub, role: { $in: roles } })) throw new ForbiddenException('Community role required');
+    if (
+      typeof req.user.sub !== 'string' ||
+      !/^[a-f0-9]{24}$/i.test(req.user.sub)
+    ) {
+      throw new UnauthorizedException();
+    }
+
+    const membership = await this.memberships.findOne({
+      communityId: new Types.ObjectId(req.params.id),
+      userId: new Types.ObjectId(req.user.sub),
+    }).exec();
+
+    if (!membership || !roles.includes(membership.role)) {
+      throw new ForbiddenException('Community role required');
+    }
     return true;
   }
 }

@@ -8,5 +8,5 @@ import { AuthController } from './auth.controller';
 import { JwtStrategy } from './jwt.strategy';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { jwtSecret } from './auth.config';
-@Module({ imports: [UsersModule, PassportModule, JwtModule.registerAsync({ useFactory: () => ({ secret: jwtSecret(), signOptions: { issuer: 'umoja', algorithm: 'HS256' } }) })], controllers: [AuthController], providers: [AuthService, JwtStrategy, { provide: APP_GUARD, useClass: JwtAuthGuard }] })
+@Module({ imports: [UsersModule, PassportModule, JwtModule.registerAsync({ useFactory: () => ({ secret: jwtSecret(), signOptions: { expiresIn: 900, issuer: 'umoja', algorithm: 'HS256' } }) })], controllers: [AuthController], providers: [AuthService, JwtStrategy, { provide: APP_GUARD, useClass: JwtAuthGuard }] })
 export class AuthModule {}
