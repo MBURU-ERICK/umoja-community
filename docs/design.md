@@ -39,3 +39,7 @@ Community creation and creator admin membership are atomic in a MongoDB transact
 | POST | /api/communities/:id/members | userId | 201 |
 
 Invalid inputs or IDs return 400, missing records 404, duplicate keys 409. Posts and comments are deferred.
+
+## Week 3 authentication update
+
+This section supersedes earlier public routes and temporary userId fields. User adds hidden passwordHash, refreshTokenHash and platform role (member by default). Register/login/refresh are explicitly public to the access guard; refresh requires a valid current cookie. Logout and all other routes require a bearer access token. POST /api/users is replaced by POST /api/auth/register. Community creation and joining derive userId from CurrentUser. PATCH /api/communities/:id requires admin membership in that community. Access JWT expires in 15 minutes; refresh JWT expires in 7 days and rotates atomically. See README for migration and operational limitations.

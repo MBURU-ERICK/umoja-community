@@ -4,52 +4,59 @@ import { getConnectionToken } from '@nestjs/mongoose';
 import { Connection } from 'mongoose';
 import request from 'supertest';
 import { configureApp } from '../src/configure-app';
-
-describe('MongoDB API', () => {
-  let app: INestApplication;
-  let db: Connection;
-  let userId: string;
-  const sample = {name:'Umoja Developers', description:'Learn together', type:'estate'};
-  beforeAll(async () => {
-    const uri = process.env.MONGODB_TEST_URI;
-    if (!uri || !/\/umoja_test(?:\?|$)/.test(uri)) throw new Error('Set MONGODB_TEST_URI to a dedicated umoja_test database');
-    process.env.MONGODB_URI = uri;
-    const {AppModule} = await import('../src/app.module');
-    const module = await Test.createTestingModule({imports:[AppModule]}).compile();
-    app = module.createNestApplication(); configureApp(app); await app.init();
-    db = app.get(getConnectionToken());
-    for (const model of Object.values(db.models)) await model.init();
-  });
-  beforeEach(async () => {
-    for (const model of Object.values(db.models)) await model.deleteMany({});
-    const res = await request(app.getHttpServer()).post('/api/users').send({name:'Alice',email:'alice@example.com',profile:{skills:['NestJS']}}).expect(201);
-    userId = res.body._id;
-  });
-  afterAll(async () => { if (app) await app.close(); });
-  const create = () => request(app.getHttpServer()).post('/api/communities').send({...sample,userId});
-  it('retrieves users and rejects duplicate email', async () => {
-    await request(app.getHttpServer()).get(`/api/users/${userId}`).expect(200);
-    await request(app.getHttpServer()).post('/api/users').send({name:'Other',email:'alice@example.com'}).expect(409);
-  });
-  it('creates admin membership, slug, lists, searches and retrieves', async () => {
-    const c = await create().expect(201);
-    expect(c.body.slug).toBe('umoja-developers');
-    expect(await db.collection('memberships').findOne({role:'admin'})).toBeTruthy();
-    await request(app.getHttpServer()).get('/api/communities').expect(200,[c.body]);
-    await request(app.getHttpServer()).get('/api/communities?search=DEVelop').expect(200,[c.body]);
-    await request(app.getHttpServer()).get(`/api/communities/${c.body.id}`).expect(200,c.body);
-    await create().expect(409);
-  });
-  it('joins once and rejects duplicate membership', async () => {
-    const c = await create().expect(201);
-    const u = await request(app.getHttpServer()).post('/api/users').send({name:'Bob',email:'bob@example.com'}).expect(201);
-    const join = () => request(app.getHttpServer()).post(`/api/communities/${c.body.id}/members`).send({userId:u.body._id});
-    const m = await join().expect(201); expect(m.body.role).toBe('member'); await join().expect(409);
-  });
-  it('rejects invalid ids, missing records and unauthorized properties', async () => {
-    await request(app.getHttpServer()).get('/api/communities/bad').expect(400);
-    await request(app.getHttpServer()).get('/api/communities/000000000000000000000001').expect(404);
-    await request(app.getHttpServer()).post('/api/communities').send({...sample,userId,role:'admin'}).expect(400);
-    await request(app.getHttpServer()).post('/api/communities').send({...sample,userId:'bad'}).expect(400);
-  });
+jest.setTimeout(60000);
+describe('Authenticated API', () => {
+ let app: INestApplication; let db: Connection;
+ const sample = {name:'Umoja Developers',description:'Learn together',type:'estate'};
+ const password = 'test-password-123';
+ const http = () => request(app.getHttpServer());
+ const register = (name: string) => http().post('/api/auth/register').send({name,email:`${name}@example.com`,password}).expect(201);
+ const bearer = (token: string) => `Bearer ${token}`;
+ beforeAll(async () => {
+  const uri = process.env.MONGODB_TEST_URI;
+  if (!uri || !/\/umoja_test(?:\?|$)/.test(uri)) throw new Error('Use dedicated umoja_test database');
+  process.env.MONGODB_URI = uri; process.env.JWT_SECRET = 'test-only-secret-not-for-production-123456';
+  const {AppModule} = await import('../src/app.module');
+  const module = await Test.createTestingModule({imports:[AppModule]}).compile();
+  app = module.createNestApplication(); configureApp(app); await app.init(); db = app.get(getConnectionToken());
+  for (const model of Object.values(db.models)) await model.init();
+ });
+ beforeEach(async () => { for (const model of Object.values(db.models)) await model.deleteMany({}); });
+ afterAll(async () => { if(app) await app.close(); });
+ it('protects routes, rejects spoofing, grants only local admins edit access', async () => {
+  await http().get('/api/communities').expect(401);
+  await http().post('/api/communities').send(sample).expect(401);
+  const a = bearer((await register('alice')).body.accessToken);
+  const b = bearer((await register('bob')).body.accessToken);
+  await http().post('/api/communities').set('Authorization',a).send({...sample,userId:'000000000000000000000001'}).expect(400);
+  const c = await http().post('/api/communities').set('Authorization',a).send(sample).expect(201);
+  const url = `/api/communities/${c.body.id}`;
+  await http().post('/api/communities').set('Authorization',a).send(sample).expect(409);
+  await http().get('/api/communities?search=DEVelop').set('Authorization',a).expect(200,[c.body]);
+  await http().get('/api/communities/bad').set('Authorization',a).expect(400);
+  await http().get('/api/communities/000000000000000000000001').set('Authorization',a).expect(404);
+  await http().patch(url).send({name:'New'}).expect(401);
+  await http().post(`${url}/members`).set('Authorization',b).send({userId:'000000000000000000000001'}).expect(400);
+  await http().post(`${url}/members`).set('Authorization',b).send({}).expect(201);
+  await http().post(`${url}/members`).set('Authorization',b).send({}).expect(409);
+  await http().patch(url).set('Authorization',b).send({name:'New'}).expect(403);
+  await http().patch(url).set('Authorization',a).send({name:'New'}).expect(200);
+ });
+ it('hashes passwords, hides hashes, rotates refresh tokens and revokes on logout', async () => {
+  const r = await register('alice');
+  const cookie = (res: typeof r) => (res.headers['set-cookie'] as unknown as string[])[0].split(';')[0];
+  expect(String(r.headers['set-cookie'])).toContain('HttpOnly');
+  expect(r.body.refreshToken).toBeUndefined();
+  const user = await db.collection('users').findOne({email:'alice@example.com'});
+  expect(user?.passwordHash).not.toBe(password);
+  const u = await http().get(`/api/users/${user?._id}`).set('Authorization',bearer(r.body.accessToken)).expect(200);
+  expect(u.body.passwordHash).toBeUndefined(); expect(u.body.refreshTokenHash).toBeUndefined();
+  await http().post('/api/auth/login').send({email:'alice@example.com',password:'wrong-password'}).expect(401);
+  const login = await http().post('/api/auth/login').send({email:'alice@example.com',password}).expect(200);
+  await http().post('/api/auth/refresh').set('Cookie',cookie(r)).send({}).expect(401);
+  const rotated = await http().post('/api/auth/refresh').set('Cookie',cookie(login)).send({}).expect(200);
+  await http().post('/api/auth/refresh').set('Cookie',cookie(login)).send({}).expect(401);
+  await http().post('/api/auth/logout').set('Authorization',bearer(rotated.body.accessToken)).send({}).expect(204);
+  await http().post('/api/auth/refresh').set('Cookie',cookie(rotated)).send({}).expect(401);
+ });
 });

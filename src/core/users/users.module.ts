@@ -7,7 +7,7 @@ import { ObjectIdPipe } from '../../common/object-id.pipe';
 @Injectable()
 export class UsersService {
   constructor(@InjectModel(User.name) private readonly users: Model<User>) {}
-  async create(dto: CreateUserDto) { return this.users.create(dto); }
+
   async findOne(id: string) {
     const user = await this.users.findById(id).exec();
     if (!user) throw new NotFoundException('User not found');
@@ -17,8 +17,8 @@ export class UsersService {
 @Controller('users')
 export class UsersController {
   constructor(private readonly users: UsersService) {}
-  @Post() create(@Body() dto: CreateUserDto) { return this.users.create(dto); }
+
   @Get(':id') findOne(@Param('id', ObjectIdPipe) id: string) { return this.users.findOne(id); }
 }
-@Module({ imports: [MongooseModule.forFeature([{name: User.name, schema: UserSchema}])], providers: [UsersService], controllers: [UsersController], exports: [UsersService] })
+@Module({ imports: [MongooseModule.forFeature([{name: User.name, schema: UserSchema}])], providers: [UsersService], controllers: [UsersController], exports: [UsersService, MongooseModule] })
 export class UsersModule {}
