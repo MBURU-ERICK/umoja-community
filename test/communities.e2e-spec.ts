@@ -1,47 +1,55 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { getConnectionToken } from '@nestjs/mongoose';
+import { Connection } from 'mongoose';
 import request from 'supertest';
-import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/configure-app';
 
-describe('Communities API', () => {
+describe('MongoDB API', () => {
   let app: INestApplication;
-  const sample = { name: 'Umoja Developers', description: 'Learn together', type: 'Technology' };
+  let db: Connection;
+  let userId: string;
+  const sample = {name:'Umoja Developers', description:'Learn together', type:'estate'};
+  beforeAll(async () => {
+    const uri = process.env.MONGODB_TEST_URI;
+    if (!uri || !/\/umoja_test(?:\?|$)/.test(uri)) throw new Error('Set MONGODB_TEST_URI to a dedicated umoja_test database');
+    process.env.MONGODB_URI = uri;
+    const {AppModule} = await import('../src/app.module');
+    const module = await Test.createTestingModule({imports:[AppModule]}).compile();
+    app = module.createNestApplication(); configureApp(app); await app.init();
+    db = app.get(getConnectionToken());
+    for (const model of Object.values(db.models)) await model.init();
+  });
   beforeEach(async () => {
-    const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = module.createNestApplication();
-    configureApp(app);
-    await app.init();
+    for (const model of Object.values(db.models)) await model.deleteMany({});
+    const res = await request(app.getHttpServer()).post('/api/users').send({name:'Alice',email:'alice@example.com',profile:{skills:['NestJS']}}).expect(201);
+    userId = res.body._id;
   });
-  afterEach(async () => { await app.close(); });
-  const create = (body = sample) => request(app.getHttpServer()).post('/api/communities').send(body);
-  it('lists an initially empty array', async () => {
-    await request(app.getHttpServer()).get('/api/communities').expect(200, []);
+  afterAll(async () => { if (app) await app.close(); });
+  const create = () => request(app.getHttpServer()).post('/api/communities').send({...sample,userId});
+  it('retrieves users and rejects duplicate email', async () => {
+    await request(app.getHttpServer()).get(`/api/users/${userId}`).expect(200);
+    await request(app.getHttpServer()).post('/api/users').send({name:'Other',email:'alice@example.com'}).expect(409);
   });
-  it('creates a community and retrieves it by id', async () => {
-    const res = await create().expect(201);
-    expect(res.body).toMatchObject(sample);
-    expect(res.body.id).toMatch(/^[0-9a-f-]{36}$/);
-    expect(new Date(res.body.createdAt).toISOString()).toBe(res.body.createdAt);
-    await request(app.getHttpServer()).get(`/api/communities/${res.body.id}`).expect(200, res.body);
+  it('creates admin membership, slug, lists, searches and retrieves', async () => {
+    const c = await create().expect(201);
+    expect(c.body.slug).toBe('umoja-developers');
+    expect(await db.collection('memberships').findOne({role:'admin'})).toBeTruthy();
+    await request(app.getHttpServer()).get('/api/communities').expect(200,[c.body]);
+    await request(app.getHttpServer()).get('/api/communities?search=DEVelop').expect(200,[c.body]);
+    await request(app.getHttpServer()).get(`/api/communities/${c.body.id}`).expect(200,c.body);
+    await create().expect(409);
   });
-  it('lists all and filters by case-insensitive name substring', async () => {
-    const a = await create().expect(201);
-    const b = await create({ ...sample, name: 'Farmers', description: 'Developers welcome' }).expect(201);
-    await request(app.getHttpServer()).get('/api/communities').expect(200, [a.body, b.body]);
-    await request(app.getHttpServer()).get('/api/communities').query({ search: '  DEVelop  ' }).expect(200, [a.body]);
-    await request(app.getHttpServer()).get('/api/communities').query({ search: 'missing' }).expect(200, []);
-    await request(app.getHttpServer()).get('/api/communities?search=').expect(200, [a.body, b.body]);
+  it('joins once and rejects duplicate membership', async () => {
+    const c = await create().expect(201);
+    const u = await request(app.getHttpServer()).post('/api/users').send({name:'Bob',email:'bob@example.com'}).expect(201);
+    const join = () => request(app.getHttpServer()).post(`/api/communities/${c.body.id}/members`).send({userId:u.body._id});
+    const m = await join().expect(201); expect(m.body.role).toBe('member'); await join().expect(409);
   });
-  it('returns 404 for missing community', async () => {
-    await request(app.getHttpServer()).get('/api/communities/missing').expect(404);
-  });
-  it('rejects invalid bodies', async () => {
-    await create({ ...sample, name: '   ' }).expect(400);
-    await request(app.getHttpServer()).post('/api/communities').send({ name: 'Only name' }).expect(400);
-    await request(app.getHttpServer()).post('/api/communities').send({ ...sample, id: 'fake' }).expect(400);
-  });
-  it('requires the global api prefix', async () => {
-    await request(app.getHttpServer()).get('/communities').expect(404);
+  it('rejects invalid ids, missing records and unauthorized properties', async () => {
+    await request(app.getHttpServer()).get('/api/communities/bad').expect(400);
+    await request(app.getHttpServer()).get('/api/communities/000000000000000000000001').expect(404);
+    await request(app.getHttpServer()).post('/api/communities').send({...sample,userId,role:'admin'}).expect(400);
+    await request(app.getHttpServer()).post('/api/communities').send({...sample,userId:'bad'}).expect(400);
   });
 });

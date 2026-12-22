@@ -1,7 +1,8 @@
 import { Transform } from 'class-transformer';
-import { IsString, IsNotEmpty, IsOptional, MaxLength } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, MaxLength, IsMongoId } from 'class-validator';
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
 export class CreateCommunityDto {
+  @IsMongoId() userId!: string;
   @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(120)
   name!: string;
   @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(2000)
